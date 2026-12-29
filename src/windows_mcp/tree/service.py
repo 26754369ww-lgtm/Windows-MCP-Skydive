@@ -327,7 +327,14 @@ class Tree:
             is_browser = False
             try:
                 temp_node = ControlFromHandle(handle)
-                if active_window_flag and temp_node.ClassName == "Progman":
+                skip_desktop = os.getenv("WINDOWS_MCP_SKIP_DESKTOP_ICONS", "1").strip().lower() not in (
+                    "0",
+                    "false",
+                    "no",
+                    "off",
+                )
+                desktop_classes = ("Progman", "WorkerW") if skip_desktop else ("Progman",)
+                if active_window_flag and temp_node.ClassName in desktop_classes:
                     continue
                 is_browser = self.desktop.is_window_browser(temp_node)
             except Exception as e:

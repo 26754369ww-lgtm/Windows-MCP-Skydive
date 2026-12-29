@@ -30,9 +30,9 @@ from windows_mcp import uia
 
 logger = logging.getLogger(__name__)
 
-_REFRESH_SECONDS = 0.05
+_REFRESH_SECONDS = 0.016
 _ACK_TIMEOUT_SECONDS = 3.0
-_RIPPLE_SECONDS = 0.45
+_RIPPLE_SECONDS = 0.32
 _SW_HIDE = 0
 _WDA_EXCLUDEFROMCAPTURE = 0x00000011
 _BLUE = (45, 145, 255)

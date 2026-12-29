@@ -654,7 +654,7 @@ class Desktop:
                         max(1, int(screenshot.width * scale)),
                         max(1, int(screenshot.height * scale)),
                     ),
-                    Image.LANCZOS,
+                    Image.BILINEAR,
                 )
 
             if profile_enabled:
@@ -1322,6 +1322,10 @@ class Desktop:
         self._refuse_if_blocked(x, y, action="clicked")
         # Ask before clicking: a click that opens its own dialog must not look blocked.
         blocked = self._modal_dialog_warning(x, y)
+        # Smooth Skydive-style cursor glide into target before clicking when > 40px away.
+        cx, cy = uia.GetCursorPos()
+        if max(abs(x - cx), abs(y - cy)) > 40:
+            self.move((x, y))
         control_overlay.ripple(x, y)
         match button:
             case "left":
@@ -1329,7 +1333,7 @@ class Desktop:
                     dbl_wait = uia.GetDoubleClickTime() / 2000.0
                     for i in range(clicks):
                         owner.checkpoint_current()
-                        uia.Click(x, y, waitTime=dbl_wait if i < clicks - 1 else 0.5)
+                        uia.Click(x, y, waitTime=dbl_wait if i < clicks - 1 else 0.05)
                         owner.record_step_current()
                 else:
                     owner.checkpoint_current()
@@ -1402,14 +1406,15 @@ class Desktop:
         notes: list[str] = []
         target = None
         if clear:
-            sleep(0.5)
+            sleep(0.05)
             target = self._focused_control()
             notes.append(self._clear_field(target))
         # Per-key SendKeys for short text (so escape sequences keep working);
         # clipboard paste for long text (so the scan-code queue can't race).
         has_control_chars = any(c in text for c in ("\n", "\t", "{", "}"))
+        has_non_ascii = any(ord(c) > 127 for c in text)
         pasted = None
-        if len(text) >= self._LONG_TEXT_PASTE_THRESHOLD and not has_control_chars:
+        if (len(text) >= self._LONG_TEXT_PASTE_THRESHOLD or has_non_ascii) and not has_control_chars:
             pasted = self._paste_text(text, target, clear)
         if pasted is None:
             # Bump interval from 0.02 → 0.04. Keeps short-text speed acceptable
@@ -1924,7 +1929,7 @@ class Desktop:
             self._validate_screen_point(*normalized_from_loc)
         self._validate_screen_point(x, y)
         owner.checkpoint_current()
-        sleep(0.5)
+        sleep(0.05)
         owner.checkpoint_current()
         if normalized_from_loc is None:
             cx, cy = uia.GetCursorPos()
@@ -1963,12 +1968,22 @@ class Desktop:
         self._validate_screen_point(x, y)
         owner.checkpoint_current()
         cx, cy = uia.GetCursorPos()
-        steps = max(1, min(80, max(abs(x - cx), abs(y - cy)) // 20))
+        dist = max(abs(x - cx), abs(y - cy))
+        if dist <= 4:
+            uia.SetCursorPos(x, y)
+            owner.record_step_current()
+            return
+        # Skydive-style ease-out cubic glide: fast (~25-35ms), smooth, interruptible.
+        steps = max(4, min(14, dist // 90 + 5))
         for step in range(1, steps + 1):
             owner.checkpoint_current()
-            uia.SetCursorPos(cx + (x - cx) * step // steps, cy + (y - cy) * step // steps)
+            t = step / steps
+            eased = 1.0 - (1.0 - t) ** 3
+            nx = cx + round((x - cx) * eased)
+            ny = cy + round((y - cy) * eased)
+            uia.SetCursorPos(nx, ny)
             owner.record_step_current()
-            sleep(0.003)
+            sleep(0.0025)
 
     def shortcut(self, shortcut: str):
         vks = _shortcut_to_vks(shortcut)
@@ -2024,9 +2039,9 @@ class Desktop:
                 )
             for x, y in points:
                 owner.checkpoint_current()
-                uia.Click(x, y, waitTime=0.2)
+                uia.Click(x, y, waitTime=0.05)
                 owner.record_step_current()
-                sleep(0.5)
+                sleep(0.05)
         finally:
             if press_ctrl:
                 owner.input_ledger.release("key:ctrl")

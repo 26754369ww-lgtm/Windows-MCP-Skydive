@@ -230,7 +230,7 @@ def register(mcp, *, get_desktop, get_analytics):
 
     @mcp.tool(
         name="Screenshot",
-        description="Fast screenshot with cursor position and window summary, without UI tree extraction. Keywords: screenshot, screen capture, see screen, observe. display counts from zero, region is [left, top, right, bottom] and takes precedence over display, and save_path works as in Snapshot. The returned image may be downscaled and starts at the captured area's top-left corner, so scale image coordinates before clicking.",
+        description="Fast screenshot with cursor position and window summary, without UI tree extraction. Keywords: screenshot, screen capture, see screen, observe. display counts from zero, region is [left, top, right, bottom] and takes precedence over display, window scopes capture directly to a window's visible bounds (ignoring live wallpaper and corner overlays), delta_only=True compares against the previous frame and returns only the changed ROI crop (or skips image bytes when unchanged), and save_path works as in Snapshot. The returned image may be downscaled and starts at the captured area's top-left corner, so scale image coordinates before clicking.",
         annotations=ToolAnnotations(
             title="Screenshot",
             readOnlyHint=True,
@@ -246,10 +246,22 @@ def register(mcp, *, get_desktop, get_analytics):
         height_reference_line: int | None = None,
         display: list[int] | str | None = None,
         region: list[int] | str | None = None,
+        window: str | None = None,
         save_path: str | None = None,
+        delta_only: bool | str = False,
         ctx: Context = None,
     ):
         try:
+            resolved_region = _as_region(region)
+            if resolved_region is None and window:
+                from windows_mcp.tools.quick import _find_window_rect
+
+                win_rect, win_title, minimized = _find_window_rect(window)
+                if minimized:
+                    return [f"Error capturing screenshot: window {win_title!r} is minimized."]
+                if win_rect is None:
+                    return [f"Error capturing screenshot: window {window!r} not found."]
+                resolved_region = win_rect
             capture_result = capture_desktop_state(
                 get_desktop(),
                 use_vision=True,
@@ -259,8 +271,9 @@ def register(mcp, *, get_desktop, get_analytics):
                 width_reference_line=width_reference_line,
                 height_reference_line=height_reference_line,
                 display=_as_int_list(display, "display"),
-                region=_as_region(region),
+                region=resolved_region,
                 tool_name="Screenshot tool",
+                delta_only=_as_bool(delta_only, "delta_only"),
             )
         except Exception as e:
             logger.warning(

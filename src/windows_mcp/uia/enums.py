@@ -24,7 +24,13 @@ METRO_WINDOW_CLASS_NAME = "Windows.UI.Core.CoreWindow"  # for Windows 8 and 8.1
 SEARCH_INTERVAL = 0.5  # search control interval seconds
 MAX_MOVE_SECOND = 1  # simulate mouse move or drag max seconds
 TIME_OUT_SECOND = 10
-OPERATION_WAIT_TIME = 0.5
+import os as _os
+
+_OP_WAIT_ENV = _os.getenv("WINDOWS_MCP_OP_WAIT_MS", "").strip()
+try:
+    OPERATION_WAIT_TIME = max(0.0, min(1.0, float(_OP_WAIT_ENV) / 1000.0)) if _OP_WAIT_ENV else 0.04
+except ValueError:
+    OPERATION_WAIT_TIME = 0.04
 MAX_PATH = 260
 DEBUG_SEARCH_TIME = False
 DEBUG_EXIST_DISAPPEAR = False

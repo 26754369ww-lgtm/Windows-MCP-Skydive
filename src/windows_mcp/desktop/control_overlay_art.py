@@ -12,8 +12,8 @@ from windows_mcp.desktop.overlay_bitmap import premultiplied_bgra
 _BORDER = 56
 _CURSOR_SIZE = 88
 _CURSOR_LABEL = "AI"
-_RIPPLE_SIZE = 96
-_RIPPLE_FRAMES = 9
+_RIPPLE_SIZE = 104
+_RIPPLE_FRAMES = 12
 _FONT_DIR = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
 _NOTICE_GLOW_PAD = 32
 _BREATH_PERIOD_SECONDS = 3.0
@@ -117,19 +117,41 @@ def _draw_cursor_label(image: Image.Image, color: tuple[int, int, int]) -> None:
 
 
 def _ripple_frames(color: tuple[int, int, int]) -> list[bytes]:
-    """Render an expanding, fading ring that marks where AI clicked."""
-    scale = 4  # Supersample so the thin ring stays smooth after downsizing.
+    """Render a crisp Skydive-style double-ring pulse marking where AI clicked."""
+    scale = 4  # Supersample so thin rings stay smooth after downsizing.
     size = _RIPPLE_SIZE * scale
+    center = size / 2
     frames = []
     for index in range(_RIPPLE_FRAMES):
         progress = (index + 1) / _RIPPLE_FRAMES
-        radius = (6 + progress * (_RIPPLE_SIZE / 2 - 9)) * scale
+        eased = 1.0 - (1.0 - progress) ** 2.2
         image = Image.new("RGBA", (size, size), (*color, 0))
-        ImageDraw.Draw(image).ellipse(
-            (size / 2 - radius, size / 2 - radius, size / 2 + radius, size / 2 + radius),
-            outline=(*color, round(240 * (1 - progress) ** 0.7)),
+        draw = ImageDraw.Draw(image)
+        # Outer expanding halo ring
+        outer_r = (8 + eased * (_RIPPLE_SIZE / 2 - 10)) * scale
+        outer_alpha = round(245 * (1.0 - progress) ** 0.75)
+        draw.ellipse(
+            (center - outer_r, center - outer_r, center + outer_r, center + outer_r),
+            outline=(*color, outer_alpha),
             width=3 * scale,
         )
+        # Inner crisp focus ring (lags slightly behind outer ring)
+        inner_r = (5 + (eased * 0.68) * (_RIPPLE_SIZE / 2 - 14)) * scale
+        inner_alpha = round(200 * max(0.0, 1.0 - progress * 1.15))
+        if inner_alpha > 0:
+            draw.ellipse(
+                (center - inner_r, center - inner_r, center + inner_r, center + inner_r),
+                outline=(255, 255, 255, inner_alpha),
+                width=2 * scale,
+            )
+        # Brief bright center tap flash on the first 3 frames
+        if index < 3:
+            dot_r = (5 - index) * scale
+            dot_alpha = round(210 * (1.0 - index / 3.0))
+            draw.ellipse(
+                (center - dot_r, center - dot_r, center + dot_r, center + dot_r),
+                fill=(*color, dot_alpha),
+            )
         image = image.resize((_RIPPLE_SIZE, _RIPPLE_SIZE), Image.Resampling.LANCZOS)
         frames.append(premultiplied_bgra(image, 1.0))
     return frames

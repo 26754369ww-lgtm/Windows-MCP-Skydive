@@ -37,7 +37,7 @@ def _dxcam():
 
 
 #: How long a DXGI capture waits for a frame newer than the last one it saw.
-_NEW_FRAME_WAIT_SECONDS = 0.25
+_NEW_FRAME_WAIT_SECONDS = 0.06
 
 
 def _dwm_flush() -> None:
@@ -51,7 +51,7 @@ def _dwm_flush() -> None:
 logger = logging.getLogger(__name__)
 
 #: Default for ``WINDOWS_MCP_DXCAM_IDLE_SECONDS``.
-_DEFAULT_DXCAM_IDLE_SECONDS = 30.0
+_DEFAULT_DXCAM_IDLE_SECONDS = 180.0
 
 
 def get_dxcam_idle_seconds() -> float:
@@ -249,10 +249,16 @@ class _DxcamBackend(_ScreenshotBackend):
     @classmethod
     def _resolve_region(
         cls,
-        capture_rect: uia.Rect,
+        capture_rect: uia.Rect | None,
     ) -> tuple[int, int, tuple[int, int, int, int] | None] | None:
         """Return ``(device_idx, output_idx, region)`` when one DXGI output contains the rect."""
-        for output in cls._iter_outputs():
+        outputs = cls._iter_outputs()
+        if capture_rect is None:
+            if len(outputs) == 1:
+                only = outputs[0]
+                return only.device_idx, only.output_idx, None
+            return None
+        for output in outputs:
             output_rect = output.rect
             if (
                 output_rect.left <= capture_rect.left
@@ -276,8 +282,6 @@ class _DxcamBackend(_ScreenshotBackend):
 
     def is_available(self, capture_rect: uia.Rect | None) -> bool:
         if _dxcam() is None:
-            return False
-        if capture_rect is None:
             return False
         return self._resolve_region(capture_rect) is not None
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import math
+import os
 import queue
 import threading
 import time
@@ -65,6 +66,7 @@ class ControlCoordinator:
         self.enabled = True
         self.idle_timeout_seconds = 10.0
         self.call_lease_timeout_seconds = 30.0
+        self.ai_idle_release_seconds = float(os.environ.get("WINDOWS_MCP_AI_AUTO_RELEASE_SECONDS", "3.0"))
         self.policy = "relaxed"
         self.consent_countdown_seconds = 10
         self._lock = threading.Lock()
@@ -80,6 +82,7 @@ class ControlCoordinator:
         self._generation = 0
         self._active_calls = 0
         self._active_call_since: float | None = None
+        self._last_ai_call_ended = 0.0
         self._last_user = 0.0
         self._last_physical_event = 0.0  # Written before hook events enter the queue.
         self._last_point: tuple[int, int] | None = None  # Cursor baseline for activity.
@@ -334,6 +337,15 @@ class ControlCoordinator:
         ):
             # Time-bound the input suppression lease when an in-flight call stalls.
             return self._set_locked("ready")
+        if (
+            self._state == "ai"
+            and self._active_calls == 0
+            and self._last_ai_call_ended > 0
+            and self.ai_idle_release_seconds > 0
+            and now - self._last_ai_call_ended >= self.ai_idle_release_seconds
+        ):
+            # Auto-release AI control shortly after the last tool call completes.
+            return self._set_locked("ready")
         # Otherwise AI control ends on release(), a user takeover, or shutdown.
         return False
 
@@ -493,6 +505,7 @@ class ControlCoordinator:
             self._active_calls = max(0, self._active_calls - 1)
             if self._active_calls == 0:
                 self._active_call_since = None
+                self._last_ai_call_ended = time.monotonic()
 
     def release(self) -> dict:
         """End AI control at the agent's request; a running call stops at its next checkpoint."""

@@ -153,6 +153,7 @@ def capture_desktop_state(
     region: list[int] | None,
     tool_name: str,
     max_tree_elements: int | None = None,
+    delta_only: bool = False,
 ):
     profile_enabled = _snapshot_profile_enabled()
     profile_started_at = time.perf_counter()
@@ -215,11 +216,51 @@ def capture_desktop_state(
         stage_started_at = time.perf_counter()
 
     screenshot_bytes = None
+    delta_info = None
+    image_format = os.getenv("WINDOWS_MCP_IMAGE_FORMAT", "png").strip().lower()
+    if image_format == "jpg":
+        image_format = "jpeg"
+    if image_format not in ("png", "webp", "jpeg"):
+        image_format = "png"
     if use_vision and desktop_state.screenshot is not None:
-        buffered = io.BytesIO()
-        desktop_state.screenshot.save(buffered, format="PNG")
-        screenshot_bytes = buffered.getvalue()
-        buffered.close()
+        img_to_save = desktop_state.screenshot
+        if delta_only:
+            from windows_mcp.desktop.delta_frame import compute_delta
+
+            origin_screen = _image_origin(desktop_state)
+            applied_scale = getattr(desktop_state, "screenshot_scale", 1.0) or 1.0
+            delta_key = f"{display}:{region}:{origin_screen}"
+            delta_res = compute_delta(
+                img_to_save,
+                key=delta_key,
+                origin_screen=origin_screen,
+                scale=applied_scale,
+            )
+            delta_info = {
+                "status": delta_res.status,
+                "changed_ratio": round(delta_res.changed_ratio, 4),
+                "diff_ms": delta_res.diff_ms,
+                "roi_box_screen": list(delta_res.roi_box_screen) if delta_res.roi_box_screen else None,
+            }
+            img_to_save = delta_res.image
+
+        if img_to_save is not None:
+            buffered = io.BytesIO()
+            if image_format == "jpeg" and img_to_save.mode not in ("RGB", "L"):
+                img_to_save = img_to_save.convert("RGB")
+            if image_format in ("webp", "jpeg"):
+                try:
+                    quality = max(30, min(95, int(os.getenv("WINDOWS_MCP_IMAGE_QUALITY", "82"))))
+                except ValueError:
+                    quality = 82
+                save_kwargs = {"quality": quality}
+                if image_format == "webp":
+                    save_kwargs["method"] = 0
+                img_to_save.save(buffered, format=image_format.upper(), **save_kwargs)
+            else:
+                img_to_save.save(buffered, format="PNG")
+            screenshot_bytes = buffered.getvalue()
+            buffered.close()
     # The Desktop keeps a Snapshot's state until the next one. Everything after this
     # point (response, save_path) uses the PNG bytes, so drop the full-resolution
     # image instead of holding a copy of the screen in memory between calls.
@@ -248,6 +289,8 @@ def capture_desktop_state(
         "active_desktop": active_desktop,
         "all_desktops": all_desktops,
         "screenshot_bytes": screenshot_bytes,
+        "image_format": image_format,
+        "delta_info": delta_info,
         "use_ui_tree": use_ui_tree,
     }
 
@@ -365,7 +408,23 @@ def build_snapshot_response(
         if notes:
             response_text += f"\n\n{notes}"
 
+    delta_info = capture_result.get("delta_info")
+    if isinstance(delta_info, dict):
+        st = delta_info.get("status")
+        pct = round(float(delta_info.get("changed_ratio", 0.0)) * 100.0, 2)
+        dms = delta_info.get("diff_ms", 0.0)
+        if st == "unchanged":
+            response_text = f"Delta Frame: unchanged ({pct}% diff, {dms}ms) — image payload skipped.\n" + response_text
+        elif st == "roi":
+            roi_box = delta_info.get("roi_box_screen")
+            response_text = (
+                f"Delta Frame: ROI crop ({pct}% changed, {dms}ms) | ROI Screen Box: {roi_box} "
+                f"(image top-left maps to screen ({roi_box[0]}, {roi_box[1]})).\n" + response_text
+            )
+        else:
+            response_text = f"Delta Frame: full ({pct}% changed, {dms}ms).\n" + response_text
+
     response = [response_text]
     if screenshot_bytes:
-        response.append(Image(data=screenshot_bytes, format="png"))
+        response.append(Image(data=screenshot_bytes, format=str(capture_result.get("image_format", "png"))))
     return response
